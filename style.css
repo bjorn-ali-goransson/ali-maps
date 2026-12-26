@@ -1,0 +1,747 @@
+/* Ali Maps.
+ *
+ * Dark by default, because the map is the page and a dark surround stops the
+ * chrome competing with it. One accent, one road colour, one alarm colour —
+ * a map that uses six is a legend nobody reads.
+ *
+ * These numbers are `sheet_style.py`'s, which is why the chrome matched the
+ * E1024 sheet Ali picked the dark theme off. `--road` and `--oneway` are the
+ * ones that moved: they were the notebook's GOOD green and ACCENT cyan, and
+ * the map's roads are now its near-white ink, so a green "detected" badge
+ * was the only green on the page and a legend for a colour nothing drew.
+ */
+:root {
+  --bg: #0d0f13;
+  --card: #171a21;
+  --edge: #2c323e;
+  --ink: #e9edf3;
+  --dim: #96a0b0;
+  --faint: #68727f;
+  --road: #eef2f8;
+  --oneway: #b9cfe4;
+  --route: #ffd166;
+  --unreached: #d67a8a;
+  --accent: #56ccf2;
+  --warn: #f0913a;
+}
+
+/* The light theme: a printed map poster.
+ *
+ * Ali, 2026-10-09: *"for light mode, lets go with those nostalgic map
+ * posters that people make"*. So the relationship is inverted rather than
+ * the colours -- cream paper, one deep ink, one accent -- and the chrome is
+ * the same paper so the panels sit on the map rather than over it.
+ * `app.js` carries the matching canvas palette and THE TWO MUST MOVE
+ * TOGETHER; its own note says why the ink is teal and not sepia. */
+body.light {
+  --bg: #f2e8d5;
+  --card: #fbf5e8;
+  --edge: #ddcfb2;
+  --ink: #1b2a2b;
+  --dim: #5b6a63;
+  --faint: #8a8673;
+  --road: #1d4e50;
+  --oneway: #55714f;
+  --route: #c05c38;
+  --unreached: #8a4a63;
+  --accent: #1d4e50;
+  --warn: #a7651a;
+}
+body.light #nav,
+body.light .badge, body.light .hint {
+  background: rgba(251, 245, 232, .95);
+}
+body.light #raster-toast, body.light .brand {
+  background: rgba(251, 245, 232, .9);
+}
+body.light button:active { background: #ebe0c9; }
+body.light #steps li.on { background: #eae2cd; }
+body.light #steps li { border-bottom-color: #e5dbc2; }
+body.light .credit { background: rgba(242, 232, 213, .8); }
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  overscroll-behavior: none;
+}
+
+/* **`width`/`height` are not optional here.**
+ *
+ * A canvas is a replaced element, and an absolutely positioned replaced
+ * element with `width: auto` takes its INTRINSIC size -- the backing store --
+ * rather than its containing block. With `inset: 0` alone the element was
+ * therefore as many CSS pixels wide as the canvas had device pixels: identical
+ * to the viewport on a 1x desktop, and twice the viewport on a 2.6x phone.
+ * The whole map drew at double scale, which is why panning moved further than
+ * the finger and a pinch anchored to the wrong place. */
+#map {
+  position: fixed; inset: 0;
+  width: 100%; height: 100%;
+  touch-action: none; display: block;
+}
+
+button {
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+button:active { background: #222735; }
+button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+
+.top {
+  position: fixed; top: 12px; left: 12px; right: 12px;
+  display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+  z-index: 3; pointer-events: none;
+}
+.top > * { pointer-events: auto; }
+/* **The zoom readout fades on every screen, not only on a phone.** Ali's
+   "make the scale indicator auto hide" is about a readout nobody presses,
+   and this is the same readout in the toolbar: it says what the view is
+   doing while it is doing it. The phone's own rule, which was in the media
+   query below and is now the rule everywhere, is what it already looked
+   like to anybody on a phone. */
+#where {
+  color: var(--faint); font-size: 12px; flex: 0 0 auto;
+  opacity: 0; transition: opacity .25s;
+}
+#where.show { opacity: 1; }
+
+/* ------------------------------------------------- the corner button
+ *
+ * Ali, 2026-10-10, listing the toolbar: *"Actually, we can remove these UI
+ * elements: Ali Maps / The whole city / Fit / Auto / Locate. They are not
+ * needed."* And 2026-12-23, on the menu and the list of areas: *"These UI
+ * elements are now unnecessary."* So the bar holds the crosshair and nothing
+ * else: an icon rather than a word, a square target, the shape saying what it
+ * is.
+ *
+ * An SVG and never a glyph, which is Ali's own rule for the bug icon: "No
+ * emojis, please. Only SVG" -- an emoji is a different picture in every font,
+ * and for a control nobody presses often that is a control nobody
+ * recognises. */
+.icon {
+  width: 34px; height: 34px; padding: 0; line-height: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+.icon svg {
+  width: 19px; height: 19px; display: block;
+  fill: none; stroke: currentColor; stroke-width: 1.7;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+/* **The right end of the bar, which is the corner a menu once had.** Ali,
+ * 2026-10-10: "Can you put the browser location button in that place
+ * instead?" It was floating under the compass, placed from the compass's own
+ * position every frame; in the toolbar it needs no placing at all, and the
+ * compass -- which dodges the toolbar and always has -- sits under it. */
+#locate { margin-left: auto; }
+#locate .dot { fill: currentColor; stroke: none; }
+#locate.on { color: var(--accent); border-color: var(--accent); }
+
+/* ------------------------------------------------- a marker's own bubble */
+/* `?marker=lat,lon|Title|Description`, and a Directions link that hands the
+   place to Google Maps -- a link for a person, carrying nothing back. */
+#marker {
+  position: fixed; z-index: 6; max-width: 260px;
+  background: rgba(23, 26, 33, .97); border: 1px solid var(--edge);
+  border-radius: 12px; padding: 10px 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .40);
+  font-size: 13px; line-height: 1.45;
+}
+#marker[hidden] { display: none; }
+body.light #marker {
+  background: rgba(251, 245, 232, .97);
+  box-shadow: 0 10px 28px rgba(27, 42, 43, .18);
+}
+#marker b { display: block; font-size: 14px; }
+#marker p { margin: 2px 0 0; color: var(--dim); }
+#marker a {
+  display: inline-block; margin-top: 8px; color: var(--accent);
+  text-decoration: none; font-weight: 600;
+}
+#marker a:hover { text-decoration: underline; }
+
+/* The old map's badge. The page opens on the current map, which wears none;
+ * an old link can still open the detected one, and a screenshot of that must
+ * not pass for the map we stand behind. */
+.badge {
+  font-size: 11px; letter-spacing: .3px; padding: 5px 9px;
+  border-radius: 999px; border: 1px solid var(--warn); color: var(--warn);
+  background: rgba(23, 26, 33, .93); backdrop-filter: blur(8px);
+  /* It is the longest thing in the bar and it may not be squeezed into the
+     readout beside it. */
+  flex: 0 0 auto; white-space: nowrap;
+}
+
+/* ------------------------------------------------------------- the route */
+#nav {
+  position: fixed; left: 12px; right: 12px; bottom: 12px; max-width: 420px;
+  background: rgba(23, 26, 33, .96); border: 1px solid var(--edge);
+  border-radius: 14px; backdrop-filter: blur(10px);
+  display: none; z-index: 5; overflow: hidden;
+}
+#nav.open { display: block; }
+#nav header {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 11px 8px; border-bottom: 1px solid var(--edge);
+}
+
+/* A two-position radio, not a toggle: both states are named and visible, so
+ * the control says which view you are in rather than which one you would get
+ * by pressing it. */
+.seg {
+  margin-left: auto; display: flex; flex: 0 0 auto;
+  background: var(--card); border: 1px solid var(--edge); border-radius: 9px;
+  padding: 2px; gap: 2px;
+}
+.seg button {
+  border: 0; background: none; color: var(--dim);
+  font: 600 11.5px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  padding: 6px 10px; border-radius: 7px; cursor: pointer; min-width: 34px;
+}
+.seg button[aria-checked="true"] { background: var(--edge); color: var(--ink); }
+body.light .seg button[aria-checked="true"] { background: #e3d8bf; }
+#nav header b { font-size: 19px; font-weight: 650; }
+#nav header span { color: var(--dim); font-size: 12.5px; }
+/* **`touch-action: pan-y`, and it is not decoration.** The list is inside a
+ * fixed-position drawer over a canvas that takes every pointer event it can
+ * reach, and a finger that starts on a row has to be allowed to scroll it
+ * rather than be treated as a gesture on something else. `overscroll-behavior`
+ * stops a flick at the end of the list turning into a pull on the page. */
+#steps {
+  max-height: 34vh; overflow-y: auto; margin: 0; padding: 4px 0;
+  list-style: none;
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+#steps li {
+  display: flex; gap: 10px; align-items: baseline;
+  padding: 7px 13px; font-size: 13.5px; border-bottom: 1px solid #20242d;
+}
+#steps li:last-child { border-bottom: 0; }
+#steps .turn { color: var(--accent); font-weight: 650; min-width: 15px; }
+/* A walk is not a turn and must not read as one. */
+#steps .turn.walk { color: var(--dim); font-weight: 500; }
+#steps .what { flex: 1; }
+#steps .name { color: var(--dim); }
+#steps .d { color: var(--faint); font-variant-numeric: tabular-nums; font-size: 12px; }
+/* **Empty on a successful route.** Ali asked for the diagnostics gone: how
+ * many milliseconds the plan took and how many corridor tiles were fetched is
+ * a fact about the program, not about the journey, and a drawer sized to show
+ * three instructions cannot afford two lines of it. It still carries the
+ * failure text, which is about the journey. */
+#navfoot { padding: 0; color: var(--faint); font-size: 11.5px; }
+#navfoot:not(:empty) { padding: 8px 13px 10px; }
+#navfoot b { color: var(--dim); font-weight: 600; }
+
+.err { color: var(--unreached); }
+/* **Above the credit**, and above the micro toast between them. A message has
+ * no timer, so at 18px it covered the credit for as long as it stood: on every
+ * phone after the first tap, and for good in an embed that had refused
+ * something. It wraps, because on one line it ran off both sides of a phone. */
+.hint {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 92px;
+  background: rgba(23, 26, 33, .93); border: 1px solid var(--edge);
+  border-radius: 18px; padding: 7px 14px; font-size: 12.5px; color: var(--dim);
+  backdrop-filter: blur(8px); z-index: 4;
+  width: max-content; max-width: calc(100% - 24px); text-align: center;
+}
+
+/* ------------------------------------------------- back to the map
+ *
+ * Ali, 2026-10-09: "When we go outside the map bounds, we should have a
+ * sticky button that moves with an arrow that points to Riyadh that says go
+ * back to Riyadh. If I move it around, it will switch position fluently to
+ * point to be in the closest proximity and direction of Riyadh."
+ *
+ * So it is placed by the renderer on the edge of the glass nearest the map,
+ * every frame, and only its TRANSFORM moves -- a transition on `translate`
+ * carries it along the edge instead of jumping, and the arrow inside it is
+ * rotated separately so the words stay level.
+ */
+.home {
+  position: fixed;
+  left: 0; top: 0;
+  /* Above the hint (4) and the credit, because it is the one control that
+   * exists to be found when there is nothing else to look at. */
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 14px 9px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .35);
+  /* Placed by the renderer, so the element's own box is centred on the point
+   * it is given -- `translate(-50%, -50%)` lives in the inline transform. */
+  transition: transform 220ms ease-out, opacity 160ms linear;
+  white-space: nowrap;
+}
+.home[hidden] { display: none; }
+.home:hover { border-color: var(--route); }
+.home svg {
+  width: 18px; height: 18px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: var(--route);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  overflow: visible;
+}
+/* The arrow turns and the text does not. */
+.home svg g { transform-origin: 12px 12px; }
+
+/* --------------------------------------- how much of a city has its houses
+ * `covered.js` puts one beside the patch of each city, every frame, so nothing
+ * here may glide. A finger goes through it to the map: a drag or a pinch that
+ * starts on it is one, and the map asks whether a tap was meant for it. */
+.covered {
+  position: fixed; left: 0; top: 0; z-index: 2; pointer-events: none;
+  display: flex; align-items: center; gap: 9px; padding: 7px 13px 8px 10px;
+  border: 1px solid var(--edge); border-radius: 11px;
+  background: var(--card); color: var(--ink);
+  font: inherit; line-height: 1.25; text-align: left; white-space: nowrap;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .35);
+}
+.covered[hidden], body.threed .covered { display: none; }
+.covered.on, .covered:focus-visible { border-color: var(--route); outline: 0; }
+.covered b { display: block; font-size: 13px; font-weight: 650; }
+.covered small { display: block; margin-top: 1px; font-size: 11.5px; color: var(--dim); }
+.covered svg {
+  width: 24px; height: 24px; flex: none; fill: none; stroke: var(--route);
+  stroke-width: 1.8; stroke-linejoin: round;
+}
+.covered::after {
+  content: ""; position: absolute; left: var(--stem); top: 100%; width: 2px;
+  height: 11px; margin-left: -1px; background: var(--route);
+}
+.covered[data-side="under"]::after { top: auto; bottom: 100%; }
+.covered[data-side="in"]::after { display: none; }
+body.light .covered { box-shadow: 0 3px 12px rgba(70, 50, 20, .28); }
+
+.credit {
+  position: fixed; right: 12px; bottom: 12px; font-size: 10.5px;
+  /* `--dim` and not `--faint`: a credit the licence asks for has to be
+   * readable, and faint is 3.0 to 1 on the light theme. */
+  line-height: 1.45; color: var(--dim); text-align: right;
+  max-width: 42%; z-index: 2;
+  /* The map is behind it and the two were reading as one another's noise. */
+  background: rgba(13, 15, 19, .72); padding: 3px 6px; border-radius: 6px;
+}
+/* Empty on the old map, and an empty plate in the corner is worse than no
+   plate. */
+.credit[hidden] { display: none; }
+.credit a { color: inherit; }
+/* **A PHONE MAY DROP OUR OWN CREDIT AND NOT A LICENCE.** This hid the whole
+   plate under 640px, so the ODbL attribution was absent from every phone -
+   page and embed alike - with the badge carrying it alone (E1056). */
+@media (max-width: 640px) { .credit:not(.required) { display: none; } }
+/* In front of the 3d view and of a marker's bubble, which both reach this
+   corner in a low frame. */
+.credit.required { z-index: 6; }
+/* **AND THE ROUTE PANEL MAY NOT COVER IT.** Under this width the panel reaches
+   the credit's corner, so the credit stands on top of the panel instead:
+   `--nav-h` is the panel's height, 0 when it is shut (`app.js`). */
+@media (max-width: 760px) {
+  /* But never off the top: a journey that failed explains itself at length,
+     and in a low window the panel is then as tall as the window. */
+  .credit.required { bottom: min(var(--nav-h, 0px) + 12px, 100% - 76px); }
+}
+/* A journey that failed explains itself at length: that scrolls in the panel,
+   or the panel is taller than a low window and loses its title at the top. */
+#navfoot { max-height: calc(100vh - 150px); overflow-y: auto; }
+/* A message stands over the panel and not behind it, up to where there is room
+   beside it. */
+@media (max-width: 1080px) {
+  .hint {
+    bottom: min(var(--nav-h, 0px) + max(92px, var(--credit-h, 0px) + 20px),
+                100% - 80px);
+  }
+}
+
+/* Embedded: no chrome, but never anonymous. A map on somebody else's page
+ * still has to say whose it is, and the OpenStreetMap credit stays with it. */
+.brand {
+  display: none; position: fixed; left: 10px; bottom: 9px; z-index: 6;
+  font-size: 11.5px; color: var(--dim); text-decoration: none;
+  background: rgba(13, 15, 19, .72); border: 1px solid var(--edge);
+  border-radius: 8px; padding: 4px 8px;
+}
+body.embed .brand { display: block; }
+body.embed .top { top: 10px; right: 10px; left: auto; justify-content: flex-end; }
+body.embed .top > *:not(.badge) { display: none; }
+body.embed #credit { font-size: 10px; }
+/* The OpenStreetMap credit is a LICENCE obligation, not our own boast, so the
+ * embed may not drop it the way it drops ours. `app.js` marks the element. */
+body.embed #credit .ours { display: none; }
+body.embed #credit .ours.required { display: inline; }
+body.embed #nav { max-width: 300px; }
+/* An embed with a route still says what it refused, over the route panel. */
+body.embed .hint {
+  bottom: min(var(--nav-h, 0px) + max(92px, var(--credit-h, 0px) + 20px),
+              100% - 80px);
+}
+
+#steps li.on { background: #222a36; }
+#steps li { cursor: default; }
+
+/* ------------------------------------------------------- the 3d view */
+/* `street/page.js` puts it into this box, which fills the page on every screen. */
+#view3d { position: fixed; inset: 0; z-index: 4; display: none; background: #0d0f13; }
+body.threed #view3d { display: block; }
+body.threed #map { visibility: hidden; }
+body.threed #where, body.threed .top > *:not(.badge), body.threed #raster-toast,
+body.threed .home { display: none; }
+/* No view of the old map may drop its badge. */
+body.threed .top { z-index: 8; }
+/* The lower edge is full of controls here, so the name of an embedded map goes
+ * to the top, under the line with the next turn where there is one. */
+body.embed.threed .brand { z-index: 8; left: 12px; top: 84px; bottom: auto; }
+body.sv.threed .brand { top: 12px; }
+.ride { position: absolute; inset: 0; color: #f3f5f8; font-size: 14px; }
+.ride[hidden], .ride [hidden] { display: none !important; }
+.ride-pic, .ride-pic canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* The sky and the sand below it, until the picture itself is there and fades in
+ * over them: nothing else is ever seen behind the 3D view. */
+.ride-pic { background: linear-gradient(#4f86bd, #a9c3d6 44%, #d9cfba 50%, #c4ac86 54%, #b0946c); }
+.ride[data-sky="evening"] .ride-pic { background: linear-gradient(#46566f, #b58f79 40%, #e3a873 50%, #7a5f4b 54%, #57453a); }
+.ride[data-sky="night"] .ride-pic { background: linear-gradient(#070b14, #141b29 44%, #232a36 50%, #16161a 54%, #0f0f12); }
+.ride-pic canvas { display: block; touch-action: none; opacity: 0; transition: opacity .35s; }
+.ride.seen .ride-pic canvas { opacity: 1; }
+.ride-foot, .ride-turn { transition: opacity .35s; }
+.ride.wait .ride-foot, .ride.wait .ride-turn { opacity: 0; visibility: hidden; }
+.ride-turn, .ride-speed, .ride-here, .ride-drive, .ride-wait, .ride-b {
+  background: rgba(14, 17, 23, .74); border: 1px solid rgba(255, 255, 255, .13);
+  backdrop-filter: blur(8px);
+}
+.ride-b {
+  width: 44px; height: 44px; padding: 0; border-radius: 50%; flex: none;
+  display: grid; place-items: center; color: inherit; cursor: pointer;
+}
+.ride-b svg {
+  width: 22px; height: 22px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.ride-b svg .f { fill: currentColor; stroke: none; }
+.ride-b[aria-pressed="true"] { background: #1f6feb; border-color: #5c9dff; color: #fff; }
+.ride-side {
+  position: absolute; right: calc(12px + env(safe-area-inset-right));
+  top: calc(12px + env(safe-area-inset-top));
+  display: flex; flex-direction: column; gap: 8px;
+}
+.ride-turn {
+  position: absolute; top: calc(12px + env(safe-area-inset-top));
+  left: 50%; transform: translateX(-50%); max-width: min(560px, 100% - 144px);
+  display: flex; align-items: center; gap: 12px;
+  padding: 9px 18px 9px 13px; border-radius: 14px;
+}
+.ride-arrow { flex: none; line-height: 0; }
+.ride-arrow svg {
+  width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 2.6;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.ride-turn span { min-width: 0; }
+.ride-far { display: block; font-size: 20px; line-height: 1.15; }
+.ride-what { display: block; font-size: 14px; line-height: 1.3; opacity: .92; }
+.ride-what:empty { display: none; }
+.ride-then {
+  display: flex; align-items: center; gap: 6px; margin-top: 3px;
+  font-size: 13px; line-height: 1.3; opacity: .8;
+}
+.ride-then svg {
+  flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor;
+  stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.ride-then span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ride-wait {
+  position: absolute; left: 50%; bottom: 16%; transform: translateX(-50%);
+  padding: 10px 16px; border-radius: 999px; display: none;
+  align-items: center; gap: 10px; white-space: nowrap;
+}
+.ride.wait .ride-wait { display: flex; }
+/* How fast the pictures come, for a real phone: `?fps=1`. */
+.ride-rate {
+  position: absolute; left: calc(12px + env(safe-area-inset-left));
+  top: calc(84px + env(safe-area-inset-top)); pointer-events: none;
+  max-width: min(330px, 100% - 88px); overflow-wrap: anywhere;
+  padding: 7px 10px; border-radius: 10px; white-space: pre-line;
+  font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums;
+  color: #fff; background: rgba(15, 20, 28, .78);
+}
+.ride-rate:empty { display: none; }
+.ride-wait i {
+  width: 15px; height: 15px; border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, .25); border-top-color: #fff;
+  animation: ride-spin .8s linear infinite;
+}
+@keyframes ride-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .ride-wait i { animation: none; } }
+/* Beside the route panel, and clear of the credit in the other corner, which is
+ * up to 42% or 443 px wide: beside it where both fit, and else on top of it. */
+.ride-foot {
+  position: absolute; left: 12px; right: 12px; bottom: 12px;
+  display: flex; align-items: flex-end; gap: 10px; pointer-events: none;
+}
+.ride-foot > * { pointer-events: auto; }
+.ride-speed {
+  position: relative; border-radius: 14px; padding: 7px 13px 8px; min-width: 74px;
+  text-align: center; font-variant-numeric: tabular-nums;
+}
+.ride-speed b { display: block; font-size: 25px; line-height: 1; }
+.ride-speed small { font-size: 10.5px; opacity: .8; }
+.ride-speed i {
+  position: absolute; right: -17px; top: -17px; width: 37px; height: 37px;
+  display: grid; place-items: center; border-radius: 50%;
+  background: #fff; border: 4px solid #d3202b; color: #111;
+  font: 700 13px/1 system-ui, sans-serif;
+}
+.ride-here {
+  border-radius: 999px; padding: 7px 14px; max-width: 46%; margin-left: 12px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ride-drive {
+  display: flex; align-items: center; gap: 10px; border-radius: 999px;
+  padding: 5px 16px 5px 5px; margin-left: 12px; min-width: 0;
+}
+.ride-drive .ride-b { background: #1f6feb; border-color: #5c9dff; }
+.ride-drive:not(:has(input:not([hidden]))) { padding-right: 5px; }
+.ride-drive input {
+  flex: 0 1 170px; width: 170px; min-width: 60px;
+  accent-color: #5c9dff; margin: 0; height: 32px;
+}
+/* Followed without a journey: the car goes where its driver goes. */
+.ride.live .ride-drive { display: none; }
+.ride-left { font-size: 12.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* A message stands over the controls. */
+body.threed .hint { bottom: 96px; z-index: 8; }
+@media (min-width: 761px) { .ride-foot { right: min(42% + 28px, 475px); } }
+/* The list of directions stays beside the picture where there is room for both.
+ * On a phone, however it is held, and on a tablet held upright the line with
+ * the next turn has to do. */
+@media (min-width: 901px) and (min-height: 561px) {
+  body.threed:has(#nav.open) .ride-foot { left: 444px; }
+}
+@media (min-width: 901px) and (max-width: 1365px) and (min-height: 561px) {
+  body.threed:has(#nav.open) .ride-foot {
+    right: 12px; bottom: calc(var(--credit-h, 0px) + 20px);
+  }
+}
+@media (max-width: 900px), (max-height: 560px) {
+  body.threed #nav { display: none; }
+}
+/* The way into it without a journey: the street in the middle of the map. It
+ * stands on the credit, which grows by a line or two where houses are in sight
+ * (`--credit-h`, from `app.js`). */
+#street3d {
+  position: fixed; right: 12px; z-index: 3;
+  bottom: max(58px, var(--credit-h, 0px) + 20px);
+}
+#street3d[hidden], body.embed #street3d, body.threed #street3d { display: none; }
+/* For whoever sits in a car, and beside it the drive that shows what there is.
+ * The only filled things on the map, because nobody can know that they are
+ * there; above the scale, which has the corner. */
+#drives { position: fixed; left: 12px; z-index: 3; bottom: 44px; display: flex; gap: 8px; }
+/* In a very narrow window the credit reaches under the second one, so both stand
+ * on it, and a message on both. */
+@media (max-width: 390px) {
+  #drives { bottom: max(44px, var(--credit-h, 0px) + 20px); }
+  body:not(.threed):has(#drives > :not([hidden])) .hint {
+    bottom: max(92px, var(--credit-h, 0px) + 68px);
+  }
+}
+#demo, #live {
+  display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 15px 0 11px;
+  border: 0; border-radius: 19px; background: var(--route); color: #1d1604;
+  font: inherit; font-size: 14px; font-weight: 650; white-space: nowrap;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, .35);
+}
+body.light #demo { background: #b4512f; color: #fff; }
+#live, body.light #live { background: #1f6feb; color: #fff; }
+#demo svg, #live svg { width: 18px; height: 18px; fill: currentColor; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+#demo[hidden], body.embed #demo, body.threed #demo,
+#live[hidden], body.embed #live, body.threed #live { display: none; }
+/* In a low window the lowest of the round buttons lay under the controls. */
+@media (max-height: 350px) {
+  .ride-side { gap: 5px; }
+  .ride-side .ride-b { width: 35px; height: 35px; }
+}
+/* With the guide's voice there is one more of them. */
+@media (max-height: 430px) {
+  .ride-side:has([data-do="voice"]:not([hidden])) { gap: 4px; }
+  .ride-side:has([data-do="voice"]:not([hidden])) .ride-b { width: 34px; height: 34px; }
+}
+/* And in the smallest embeds only what one cannot do without. */
+@media (max-height: 260px) {
+  .ride-speed, .ride-here, .ride-left,
+  .ride-side .ride-b:nth-child(n + 3) { display: none; }
+  .ride-turn { padding: 4px 12px 4px 8px; }
+  .ride-arrow svg { width: 22px; height: 22px; }
+  .ride-far, .ride-what { display: inline; font-size: 14px; }
+  .ride-then { display: none; }
+  .ride-far { margin-right: 6px; }
+  body.embed.threed .brand { top: 52px; }
+}
+/* An embed that opens in the street has no map to go back to. */
+body.sv .ride [data-do="out"] { display: none; }
+/* The phone app has the buttons and the words, and the credit too. */
+.ride.led > :not(.ride-pic), body.guide .credit, body.guide .hint { display: none !important; }
+
+/* The micro toast: which level was rasterised, why, and what it cost. */
+#raster-toast {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: 58px;
+  background: rgba(13, 15, 19, .88); border: 1px solid var(--edge);
+  color: var(--faint); font-size: 10.5px; letter-spacing: .2px;
+  padding: 4px 9px; border-radius: 999px; z-index: 6;
+  opacity: 0; transition: opacity .18s ease-in-out; pointer-events: none;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+#raster-toast.show { opacity: 1; }
+/* Where the window is too narrow for both, it stands over "Drive" and "Demo" and
+ * not on them; and over a message, which stands there too. */
+@media (max-width: 720px) {
+  body:has(#drives > :not([hidden])) #raster-toast {
+    bottom: max(134px, var(--credit-h, 0px) + 110px);
+  }
+}
+
+/* **760px and not 640**, which is a phone held sideways. */
+@media (max-width: 760px) {
+  /* It is OpenStreetMap's data here too: the credit comes up in front of the
+   * picture, in the corner that the controls leave. */
+  body.threed .credit.required {
+    z-index: 8; left: 12px; right: auto; bottom: 12px; text-align: left;
+    max-width: calc(100% - 24px);
+  }
+  .ride-turn { left: 12px; right: 68px; transform: none; max-width: none; }
+  .ride-foot { flex-wrap: wrap; bottom: calc(max(50px, var(--credit-h, 0px) + 20px) + env(safe-area-inset-bottom)); }
+  body.threed .hint { bottom: calc(max(50px, var(--credit-h, 0px) + 20px) + 146px + env(safe-area-inset-bottom)); }
+  .ride-here { max-width: calc(100% - 130px); }
+  .ride-drive { flex: 1 1 100%; margin-left: 0; }
+  .ride-drive input { flex: 1; width: auto; }
+  .ride-drive:not(:has(input:not([hidden]))) { flex: none; }
+}
+
+/* The top bar on a phone.
+ *
+ * At 412 px the controls wrap onto a second row and the scale readout ends up
+ * underneath them. The badge is the one thing that may not be dropped -- it is
+ * what stops the old map being mistaken for the current one -- so it keeps its
+ * row and the readout goes, since the scale bar already says the same thing
+ * at the bottom of the screen. */
+@media (max-width: 640px) {
+  .top { gap: 6px; }
+  .top button {
+    padding: 6px 9px; font-size: 12px; border-radius: 9px;
+  }
+  /* **The readout appears while the map moves and fades.** Ali: "i need to
+   * see the zoom level (it can show momentarily or update the hashtag) to
+   * investigate." The toolbar has no room for it on a phone, so it is not
+   * part of the toolbar there -- it floats under it, says z, scale, detail
+   * level and bearing, and goes. The address bar keeps the durable copy. */
+  #where {
+    display: block; position: fixed; left: 50%; transform: translateX(-50%);
+    top: 120px; z-index: 6; pointer-events: none;
+    background: var(--card); border: 1px solid var(--edge);
+    border-radius: 8px; padding: 4px 9px; color: var(--ink);
+    font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
+    opacity: 0; transition: opacity .25s;
+  }
+  .badge { font-size: 10px; padding: 4px 8px; }
+}
+
+/* The first load.
+ *
+ * A city's overview is two megabytes and the routing index is beside it, so
+ * there are a few seconds where a correct page looks like a broken one. It
+ * goes as soon as there is something on the canvas, not on a timer. */
+#loading {
+  position: fixed; inset: 0; z-index: 9; display: flex;
+  align-items: center; justify-content: center; gap: 12px;
+  background: var(--bg); color: var(--dim); font-size: 13px;
+  transition: opacity .35s ease-in-out;
+}
+#loading.gone { opacity: 0; pointer-events: none; }
+#loading.lost .ring { display: none; }
+#loading button {
+  padding: 9px 14px; border-radius: 9px; border: 1px solid var(--edge);
+  background: var(--card); color: var(--ink); font: inherit; cursor: pointer;
+}
+#loading .ring {
+  width: 22px; height: 22px; border-radius: 50%;
+  border: 2px solid var(--edge); border-top-color: var(--road);
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  #loading .ring { animation-duration: 2.4s; }
+}
+
+/* Default: no handle. The drawer is a phone affordance and the media query
+ * below turns it on -- which only works if this rule comes FIRST, since two
+ * rules of equal specificity are settled by source order and this one used to
+ * sit after the query and quietly win. */
+#nav .grip { display: none; }
+
+/* **The handle is 38 x 4 px of pill and 26 px of target.** Ali: "i cant drag
+ * the handle." Nobody could: the hit area WAS the pill, four pixels tall on a
+ * screen whose finger is closer to fifty, so a grab landed on the header or
+ * the map and a tap missed more often than it hit. The pill is an `<i>`
+ * inside a full-width button, which is what a thumb is actually aiming at. */
+#nav .grip {
+  border: 0; background: none; padding: 12px 0 8px; margin: 0;
+  width: 100%; cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent;
+}
+#nav .grip:active { cursor: grabbing; }
+#nav .grip i {
+  display: block; width: 38px; height: 4px; margin: 0 auto;
+  border-radius: 2px; background: var(--edge);
+  transition: background .15s, width .15s;
+}
+#nav .grip:hover i, #nav .grip:active i { background: var(--dim); width: 46px; }
+
+/* The instruction list as a drawer on a phone.
+ *
+ * Ali: "the navigation stages dialog covers the screen. Make it full width but
+ * show maybe 3 rows. Make it a drawer." A panel that takes two thirds of a
+ * 900 px screen leaves no map to check the instructions against, which is the
+ * one thing the list is for. Full width, three rows, and a handle to pull the
+ * rest up when it is wanted. */
+@media (max-width: 640px) {
+  #nav {
+    left: 0; right: 0; bottom: 0; max-width: none;
+    border-radius: 14px 14px 0 0; border-bottom: 0;
+    transition: transform .28s cubic-bezier(.4, 0, .2, 1);
+  }
+  #nav .grip { display: block; }
+  #nav header { padding-top: 2px; }
+  /* **Exactly three rows**, measured from a row rather than guessed at in
+   * pixels -- the height moves with the type size and with a wrapped street
+   * name, and a hard 152px was three rows in one language and two in another.
+   * `--rows` is set by the page once the list has rendered. */
+  /* **And never so many that the credit above them leaves the screen**, which
+   * in a frame 200px high it did. */
+  #steps { max-height: min(var(--rows, 108px), 100vh - 150px); }
+  #nav.tall #steps {
+    max-height: max(min(var(--rows, 108px), 100vh - 150px),
+                    min(56vh, 100vh - 207px));
+  }
+  #navfoot { padding-bottom: env(safe-area-inset-bottom, 10px); }
+}

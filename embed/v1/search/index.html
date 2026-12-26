@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ali Maps</title>
+<meta name="description" content="Ali Maps: a road map of the Gulf states, built on OpenStreetMap. It draws and routes in the browser.">
+<link rel="stylesheet" href="../../../style.css?v=5b1c9e6394">
+</head>
+<body>
+<canvas id="map"></canvas>
+<div id="loading"><div class="ring"></div><span>Loading the map…</span></div>
+
+<div class="top" id="top">
+  <!-- Only the old map wears it; a press leads to the current one. Ali,
+       2026-12-23, on the menu, "Go to…" and "Report a bug" that stood here:
+       "These UI elements are now unnecessary". -->
+  <button class="badge" id="badge" title="Open the current map" hidden></button>
+  <span id="where"></span>
+  <button class="icon" id="locate" aria-label="Show where I am"
+          title="Show where I am">
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="5.4"/>
+      <path d="M12 1.9v3.3M12 18.8v3.3M1.9 12h3.3M18.8 12h3.3"/>
+      <circle class="dot" cx="12" cy="12" r="1.6"/>
+    </svg>
+  </button>
+</div>
+
+<div id="nav">
+  <button class="grip" id="navgrip" aria-label="Close the route"><i></i></button>
+  <header>
+    <b id="navdist">—</b>
+    <span id="navtime"></span>
+    <div class="seg" id="viewmode" role="radiogroup" aria-label="Map view">
+      <button role="radio" data-mode="2d" aria-checked="true">2D</button>
+      <button role="radio" data-mode="3d" aria-checked="false">3D</button>
+    </div>
+  </header>
+  <ol id="steps"></ol>
+  <div id="navfoot"></div>
+</div>
+
+<!-- The 3D view (street/page.js) fills it, and with it the page. -->
+<div id="view3d"></div>
+
+<!-- The street in the middle of the map, from behind a car: 3D without a
+     journey. Shown from where single streets can be told apart. -->
+<button class="icon" id="street3d" aria-label="See this street in 3D"
+        title="See this street in 3D" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <path d="M8.6 9.5 3.5 21M15.4 9.500 20.500 21M12 10v2M12 15v2.500"/>
+    <path d="M8 7.200l.8-2.300a1.200 1.200 0 0 1 1.100-.8h4.200a1.200 1.200 0 0 1 1.100.8l.8 2.300"/>
+  </svg>
+</button>
+
+<!-- Ali, 2026-12-26: "keep the demo buttons horizontally next to each other and
+     just name them drive and demo". -->
+<div id="drives">
+<!-- Ali, 2026-12-25: "a live driving feature where I just use my car and the car
+     on the app will follow me along". No journey: 3D where somebody is, and on
+     as they drive. Also `?live=1`. -->
+<button id="live" title="The car in 3D goes where you drive" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.200 5.200 20 12 16.400 18.800 20z"/></svg>
+  <span>Drive</span>
+</button>
+
+<!-- Ali, 2026-12-23: "a demo button on the live website to start a predefined
+     navigation through the neighborhood that we have already populated", and on
+     into one that is not yet, in the city that the map shows. Also `?demo=1`. -->
+<button id="demo" title="Drive past the houses in 3D" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7.500 4.800v14.400L19.500 12z"/></svg>
+  <span>Demo</span>
+</button>
+</div>
+
+<button class="home" id="home" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><g id="homearrow">
+    <path d="M12 20V5"/><path d="M12 4 6.5 11M12 4l5.5 7"/>
+  </g></svg>
+  <span id="homename">Back to the map</span>
+</button>
+
+<!-- How much of a city has its houses, beside the patch where they stand.
+     Ali, 2026-12-23: "I want to see how much of Riyadh we have actually covered
+     so far." `covered.js` makes one for each city, fills it in and moves it. -->
+<template id="covered"><button class="covered" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <path d="M12 3.6 20 8v8l-8 4.4L4 16V8z"/><path d="M4 8l8 4.4L20 8M12 12.4v8"/>
+  </svg>
+  <span><b></b><small></small></span>
+</button></template>
+
+<!-- What a `?marker=` says when it is tapped. A DOM bubble and not canvas
+     text, because it carries a LINK and a link drawn on a canvas is a link
+     nobody can open, copy or read aloud. -->
+<div id="marker" hidden></div>
+
+<div class="hint" id="hint" hidden></div>
+<div id="raster-toast"></div>
+
+<div class="credit" id="credit"><span class="ours"></span></div>
+<a class="brand" id="brand" href="https://maps.ali-web-services.com/" target="_blank" rel="noopener">Ali Maps</a>
+
+<script>
+// One lost file and nothing of the page starts: a browser gives a page up that
+// misses a part of its program. So it is loaded again, a little later each
+// time, and at once when the phone is back in the net. `app.js` takes the
+// count away when it starts.
+function lost() {
+  var KEY = 'alimap.again', tries = 9;
+  try { tries = +sessionStorage.getItem(KEY) || 0; } catch (e) { /* private */ }
+  var again = function (n) {
+    try { sessionStorage.setItem(KEY, n); } catch (e) { /* then by hand */ }
+    location.reload();
+  };
+  var box = document.getElementById('loading');
+  addEventListener('online', function () { again(0); });
+  if (tries < 4 && navigator.onLine) {
+    box.lastElementChild.textContent = 'A part got lost. Loading again…';
+    setTimeout(again, 700 * Math.pow(2, tries), tries + 1);
+    return;
+  }
+  box.className = 'lost';
+  box.lastElementChild.textContent = navigator.onLine
+    ? 'The map did not load.' : 'There is no connection.';
+  var b = document.createElement('button');
+  b.textContent = 'Try again';
+  b.onclick = function () { again(0); };
+  box.appendChild(b);
+}
+</script>
+<script>window.ALIMAPS_ROOT = '../../../';</script>
+<script>window.ALIMAPS_DATA = 'https://pub-49a6285381e141dfa1f0e6fcbf475ab6.r2.dev/';</script>
+<script type="module" src="../../../app.js?v=5b1c9e6394" onerror="lost()"></script>
+</body>
+</html>
